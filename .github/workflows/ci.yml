@@ -20,7 +20,7 @@ jobs:
   # Every Postgres that pg_ash supports, then the other Elixir and OTP versions.
   # Each job has a server to itself, because pg_ash samples the whole server.
   test:
-    name: Test (Postgres ${{ matrix.postgres }} / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    name: Test (Postgres ${{ matrix.postgres }} / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}${{ matrix.live_dashboard && format(' / LiveDashboard {0}', matrix.live_dashboard) || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -36,6 +36,8 @@ jobs:
           - {elixir: "1.19", otp: "27", postgres: "18"}
           - {elixir: "1.19", otp: "28", postgres: "18"}
           - {elixir: "1.20", otp: "28", postgres: "18"}
+          # The oldest LiveDashboard the library takes, instead of mix.lock's.
+          - {elixir: "1.20", otp: "29", postgres: "18", live_dashboard: "0.8.7"}
     env:
       DATABASE_HOST: localhost
     steps:
@@ -68,9 +70,17 @@ jobs:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          key: ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-${{ matrix.live_dashboard }}-${{ hashFiles('mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-
+            ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-${{ matrix.live_dashboard }}-
+
+      - name: Pin LiveDashboard
+        if: ${{ matrix.live_dashboard }}
+        run: |
+          sed -i 's/{:phoenix_live_dashboard, .*}/{:phoenix_live_dashboard, "== ${{ matrix.live_dashboard }}"}/' mix.exs
+          mix deps.unlock phoenix_live_dashboard
+          mix deps.get
+          grep '"phoenix_live_dashboard": {:hex, :phoenix_live_dashboard, "${{ matrix.live_dashboard }}"' mix.lock
 
       - name: Install dependencies
         run: mix deps.get

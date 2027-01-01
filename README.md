@@ -13,9 +13,7 @@ application instead, so nothing has to be installed on the database server.
 Neither has anything to do with the Ash framework. "ash" is Active Session
 History.
 
-> #### The page shows live query text {: .warning}
->
-> Anyone who can open it sees the statements your database runs and, on the Now
+> **Warning: the page shows live query text.** Anyone who can open it sees the statements your database runs and, on the Now
 > tab, statements with the values in them. By default they can also pause
 > sampling. Put the dashboard's route behind authentication, as you should for
 > LiveDashboard anyway.
@@ -23,9 +21,11 @@ History.
 ## Requirements
 
 - Postgres 14 to 19
-- Elixir 1.19 or later, Phoenix LiveDashboard 0.9
-- `pg_stat_statements`, for the text of past queries. Without it the page shows
-  query ids only.
+- Elixir 1.19 or later, Phoenix LiveDashboard 0.8.7 or later
+- `pg_stat_statements`, for the text of past queries. It has to be in the
+  server's `shared_preload_libraries`, and created in the repo's database with
+  `create extension pg_stat_statements`. Without it the page shows query ids
+  only.
 
 ## Installation
 
@@ -72,6 +72,17 @@ takes over when it goes. The nodes don't have to be clustered.
 
 It uses connections of its own, so it keeps sampling when the app's pool is
 exhausted: one per node, and a second on the node that samples.
+
+Leave it out of your tests: its connections are outside the SQL sandbox. For
+example, with `config :my_app, sample_pg_ash: false` in `config/test.exs`:
+
+```elixir
+children =
+  [MyApp.Repo] ++
+    if Application.get_env(:my_app, :sample_pg_ash, true),
+      do: [{PgAshDashboard, repo: MyApp.Repo}],
+      else: []
+```
 
 Skip this step if pg_cron already drives pg_ash. Don't run both.
 

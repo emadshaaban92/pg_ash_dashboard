@@ -40,7 +40,8 @@ defmodule PgAshDashboard.MixProject do
     [
       {:ecto_sql, "~> 3.11"},
       {:postgrex, "~> 0.17"},
-      {:phoenix_live_dashboard, "~> 0.9.0"},
+      # `mix phx.new` still writes 0.8. CI runs the tests on both.
+      {:phoenix_live_dashboard, "~> 0.8.7 or ~> 0.9.0"},
       {:phoenix_live_view, "~> 1.0"},
 
       # The app the tests open the page in, and a timezone database for it.
