@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MIX_ENV: test
+
+jobs:
+  # Every Postgres that pg_ash supports, then the other Elixir and OTP versions.
+  # Each job has a server to itself, because pg_ash samples the whole server.
+  test:
+    name: Test (Postgres ${{ matrix.postgres }} / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {elixir: "1.20", otp: "29", postgres: "14"}
+          - {elixir: "1.20", otp: "29", postgres: "15"}
+          - {elixir: "1.20", otp: "29", postgres: "16"}
+          - {elixir: "1.20", otp: "29", postgres: "17"}
+          - {elixir: "1.20", otp: "29", postgres: "18"}
+          - {elixir: "1.20", otp: "29", postgres: "19"}
+          - {elixir: "1.19", otp: "27", postgres: "18"}
+          - {elixir: "1.19", otp: "28", postgres: "18"}
+          - {elixir: "1.20", otp: "28", postgres: "18"}
+    env:
+      DATABASE_HOST: localhost
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Not a service: those take no command line, and pg_stat_statements has to
+      # be preloaded. Over TCP, it answers only once its setup is done.
+      - name: Start Postgres
+        run: |
+          docker run -d --name db -p 5432:5432 \
+            -e POSTGRES_USER=admin -e POSTGRES_PASSWORD=admin \
+            postgres:${{ matrix.postgres }} -c shared_preload_libraries=pg_stat_statements
+          for _ in $(seq 1 60); do
+            docker exec db pg_isready -h 127.0.0.1 -U admin && exit 0
+            sleep 1
+          done
+          docker logs db
+          exit 1
+
+      - name: Set up Elixir / OTP
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Cache deps and _build
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-${{ matrix.otp }}-${{ matrix.elixir }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Run tests
+        run: mix test --warnings-as-errors
+
+  # Version-independent checks, once.
+  quality:
+    name: Quality (format · credo · docs · audits)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # `mix format` output is version-sensitive, so this is the toolchain
+      # .tool-versions pins.
+      - name: Set up Elixir / OTP
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20"
+          otp-version: "29"
+
+      - name: Cache deps and _build
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-quality-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-quality-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check for unused dependencies in mix.lock
+        run: mix deps.unlock --check-unused
+
+      # !cancelled() so one run surfaces every failure, not just the first.
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        run: mix format --check-formatted
+
+      - name: Static analysis (Credo)
+        if: ${{ !cancelled() }}
+        run: mix credo
+
+      - name: Retired package audit (mix hex.audit)
+        if: ${{ !cancelled() }}
+        run: mix hex.audit
+
+      - name: Documentation
+        if: ${{ !cancelled() }}
+        run: mix docs --warnings-as-errors
+        env:
+          MIX_ENV: dev
